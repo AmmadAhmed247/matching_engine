@@ -23,7 +23,7 @@ pub struct CreateOrderRequest{
 }
 
 
-pub async fn create_order(State(channel):State<EngineChannels> , Json(payload):Json<CreateOrderRequest>)->Result<StatusCode , (StatusCode , String)>{
+pub async fn create_order(State(channels):State<EngineChannels> , Json(payload):Json<CreateOrderRequest>)->Result<StatusCode , (StatusCode , String)>{
     let new_order=Order{
         id:Uuid::new_v4(),
         user_id:payload.user_id,
@@ -34,7 +34,7 @@ pub async fn create_order(State(channel):State<EngineChannels> , Json(payload):J
         timestamp:Utc::now(),
     };
 
-    if let Err(e)=channel.order_sender.send(new_order){
+    if let Err(e)=channels.order_sender.send(new_order){
         return Err((
             StatusCode::INTERNAL_SERVER_ERROR,
             format!("failed to route order to execution queue{}",e),
