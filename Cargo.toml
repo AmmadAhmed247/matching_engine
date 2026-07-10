@@ -1,0 +1,25 @@
+[package]
+name = "maching_engine"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+# Async Runtime & Networking
+tokio = { version = "1.40", features = ["full"] }
+axum = { version = "0.8", features = ["ws"] } # Axum 0.8 utilizes hyper v1 state-of-the-art networking
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.6", features = ["cors", "trace"] }
+
+# High-Performance Concurrency (Essential for 1M RPS pipeline)
+crossbeam-channel = "0.5" 
+
+# Database & State Data
+sqlx = { version = "0.8", features = ["runtime-tokio-native-tls", "postgres", "chrono", "uuid"] }
+uuid = { version = "1.10", features = ["v4", "serde"] }
+chrono = { version = "0.4", features = ["serde"] }
+
+# Serialization & Core Processing Utilities
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tracing = "0.1" 
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
