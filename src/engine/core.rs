@@ -4,6 +4,7 @@ use chrono::Utc;
 use crate::models::order::{Order, OrderSide, TradeExecution};
 use crate::infra::channels::EngineChannels;
 use tracing::{info, error};
+use crate::models::book::{BookSnapshot, PriceLevel};
 
 pub struct OrderBook {
     // Bids: High price to low price -> BTreeMap sorted in Reverse
@@ -123,23 +124,60 @@ impl OrderBook {
 
         executions
     }
+
+    pub fn snapshot(&self) -> BookSnapshot {
+        let bids = self.bids.iter()
+            .map(|(Reverse(price), queue)| PriceLevel {
+                price: *price,
+                quantity: queue.iter().map(|o| o.quantity).sum(),
+            })
+            .collect();
+
+        let asks = self.asks.iter()
+            .map(|(price, queue)| PriceLevel {
+                price: *price,
+                quantity: queue.iter().map(|o| o.quantity).sum(),
+            })
+            .collect();
+
+        BookSnapshot { bids, asks }
+    }
 }
 
 
 pub fn run_engine(channels: EngineChannels) {
-    info!("Initializing core in-memory order book engine execution loop...");
+    tracing::info!("Initializing core in-memory order book engine execution loop...");
     let mut order_book = OrderBook::new();
 
-    // This loop runs indefinitely, blocking until an order arrives.
-    // Because crossbeam channels are thread-safe and lock-free, this is ultra-fast.
-    while let Ok(order) = channels.order_receiver.recv() {
-        // Process the order entirely in RAM
-        let executions = order_book.process_order(order);
+    loop {
+        crossbeam_channel::select! {
+            recv(channels.order_receiver) -> msg => {
+                match msg {
+                    Ok(order) => {
+                        tracing::info!(
+                            "Core Engine received order: ID={}, Price={}, Qty={}, Side={:?}",
+                            order.id, order.price, order.quantity, order.side
+                        );
 
-        // If trades were made, broadcast them instantly out to the system channels
-        for execution in executions {
-            if let Err(e) = channels.execution_sender.send(execution) {
-                error!("Pipeline bottleneck error: failed to forward trade execution: {}", e);
+                        let executions = order_book.process_order(order);
+
+                        for execution in executions {
+                            tracing::info!(" TRADE EXECUTED! Price={}, Quantity={}", execution.price, execution.quantity);
+                            if let Err(e) = channels.execution_sender.send(execution) {
+                                tracing::error!("Pipeline bottleneck error: failed to forward trade execution: {}", e);
+                            }
+                        }
+                    }
+                    Err(_) => break, // channel closed, shut down engine
+                }
+            }
+            recv(channels.book_query_receiver) -> msg => {
+                if let Ok(reply_to) = msg {
+                    let snapshot = order_book.snapshot();
+                    if let Err(e) = reply_to.send(snapshot) {
+                        tracing::error!("Failed to send book snapshot reply: {}", e);
+                    }
+                }
             }
         }
     }
